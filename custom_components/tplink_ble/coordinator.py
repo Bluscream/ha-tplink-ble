@@ -10,6 +10,7 @@ from bleak.exc import BleakError
 from homeassistant.components.bluetooth import async_last_service_info
 from homeassistant.const import CONF_ADDRESS
 from homeassistant.exceptions import ConfigEntryAuthFailed
+from homeassistant.helpers.storage import Store
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from kasa.exceptions import AuthenticationError, DeviceError, KasaException
 
@@ -37,7 +38,16 @@ TIME: Final = "get_device_time"
 #: Read in the same session as the device info; each adds well under a second.
 EXTRA_METHODS: Final = (GRADUALLY, PRESETS, AUTO_UPDATE, CLOUD, TIME)
 
+CACHE_VERSION: Final = 1
+#: Seconds to collect changes before writing the cache; it is also written on shutdown.
+_CACHE_SAVE_DELAY: Final = 60
+
 type TplinkBleConfigEntry = ConfigEntry[TplinkBleCoordinator]
+
+
+def cache_key(entry_id: str) -> str:
+    """Return the storage key of an entry's last poll."""
+    return f"{DOMAIN}.{entry_id}"
 
 
 class TplinkBleCoordinator(DataUpdateCoordinator[dict[str, Any]]):
@@ -64,6 +74,28 @@ class TplinkBleCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.connection = connection
         self.extras: dict[str, dict[str, Any]] = {}
         self._failures = 0
+        self._store: Store[dict[str, Any]] = Store(hass, CACHE_VERSION, cache_key(entry.entry_id))
+
+    async def async_load_cache(self) -> bool:
+        """Start from the last poll of a previous run, if there is one.
+
+        Setup then does not wait for a Bluetooth connection, which takes
+        seconds; the entities stay unavailable until the first poll succeeds.
+        """
+        cached = await self._store.async_load()
+        if (
+            not isinstance(cached, dict)
+            or not isinstance(info := cached.get("info"), dict)
+            or not isinstance(extras := cached.get("extras"), dict)
+        ):
+            return False
+        self.data = info
+        self.extras = extras
+        self.last_update_success = False
+        return True
+
+    def _snapshot(self) -> dict[str, Any]:
+        return {"info": self.data, "extras": self.extras}
 
     def _backoff(self) -> float:
         """Back off while the device stays unreachable.
@@ -93,6 +125,7 @@ class TplinkBleCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self._failures += 1
             raise UpdateFailed(str(ex), retry_after=self._backoff()) from ex
         self._failures = 0
+        self._store.async_delay_save(self._snapshot, _CACHE_SAVE_DELAY)
         return info
 
     def needs_account(self) -> bool:

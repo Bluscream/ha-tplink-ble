@@ -7,13 +7,14 @@ integration, so automations can choose between Wi-Fi and Bluetooth.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Final
+from typing import TYPE_CHECKING, Any, Final
 
 from homeassistant.const import CONF_ADDRESS, EVENT_HOMEASSISTANT_STOP, Platform
+from homeassistant.helpers.storage import Store
 
 from .connection import DeviceConnection
-from .const import CONF_AUTH_HASH, CONF_CONNECTION_MODE, ConnectionMode
-from .coordinator import TplinkBleConfigEntry, TplinkBleCoordinator
+from .const import CONF_AUTH_HASH, CONF_CONNECTION_MODE, DOMAIN, ConnectionMode
+from .coordinator import CACHE_VERSION, TplinkBleConfigEntry, TplinkBleCoordinator, cache_key
 from .credentials import decode_secret
 
 if TYPE_CHECKING:
@@ -40,9 +41,17 @@ async def async_setup_entry(hass: HomeAssistant, entry: TplinkBleConfigEntry) ->
     )
     coordinator = TplinkBleCoordinator(hass, entry, connection)
     try:
-        await coordinator.async_config_entry_first_refresh()
+        # With the last poll cached, the entities are known without connecting;
+        # the first poll then runs in the background instead of delaying startup.
+        cached = await coordinator.async_load_cache()
+        if not cached:
+            await coordinator.async_config_entry_first_refresh()
         entry.runtime_data = coordinator
         await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+        if cached:
+            entry.async_create_background_task(
+                hass, coordinator.async_refresh(), f"{DOMAIN} first poll {entry.entry_id}"
+            )
     except BaseException:
         await connection.close()
         raise
@@ -69,3 +78,8 @@ async def async_unload_entry(hass: HomeAssistant, entry: TplinkBleConfigEntry) -
     if unloaded:
         await entry.runtime_data.connection.close()
     return unloaded
+
+
+async def async_remove_entry(hass: HomeAssistant, entry: TplinkBleConfigEntry) -> None:
+    """Delete the cached last poll."""
+    await Store[dict[str, Any]](hass, CACHE_VERSION, cache_key(entry.entry_id)).async_remove()

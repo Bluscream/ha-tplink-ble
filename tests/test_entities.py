@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from datetime import timedelta
+from typing import TYPE_CHECKING, Any
 
 import pytest
 from homeassistant.components.light import ColorMode
@@ -13,7 +14,10 @@ from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from kasa.exceptions import AuthenticationError, KasaException
 from kasa.exceptions import TimeoutError as KasaTimeoutError
-from pytest_homeassistant_custom_component.common import MockConfigEntry
+from pytest_homeassistant_custom_component.common import (
+    MockConfigEntry,
+    async_fire_time_changed,
+)
 
 from custom_components.tplink_ble.const import CONF_AUTH_HASH, DOMAIN
 from custom_components.tplink_ble.light import to_percent
@@ -21,6 +25,7 @@ from custom_components.tplink_ble.light import to_percent
 from .conftest import (
     ADDRESS,
     BOUND,
+    BULB_INFO,
     UNBOUND,
     FakeConnection,
     FakeSession,
@@ -29,6 +34,7 @@ from .conftest import (
 )
 
 if TYPE_CHECKING:
+    from freezegun.api import FrozenDateTimeFactory
     from homeassistant.core import HomeAssistant
 
 LIGHT = "light.desk_lamp"
@@ -178,6 +184,51 @@ async def test_failed_poll_is_retried_soon(hass: HomeAssistant, device: FakeSess
     assert due is not None
     assert coordinator.last_exception is not None
     assert getattr(coordinator.last_exception, "retry_after", None) == 30
+
+
+async def test_startup_does_not_wait_for_bluetooth(
+    hass: HomeAssistant, device: FakeSession, hass_storage: dict[str, Any]
+) -> None:
+    """With the last poll cached, setup finishes without connecting first."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id=ADDRESS,
+        title="Desk Lamp",
+        data={"address": ADDRESS, CONF_AUTH_HASH: None},
+    )
+    hass_storage[f"{DOMAIN}.{entry.entry_id}"] = {
+        "version": 1,
+        "key": f"{DOMAIN}.{entry.entry_id}",
+        "data": {"info": dict(BULB_INFO), "extras": {}},
+    }
+    device.error = KasaException("still connecting")
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    assert entry.state is ConfigEntryState.LOADED
+    # Known from the cache, but not shown as current until a poll succeeds.
+    assert hass.states.get(LIGHT).state == STATE_UNAVAILABLE
+
+    device.error = None
+    await entry.runtime_data.async_refresh()
+    await hass.async_block_till_done()
+    assert hass.states.get(LIGHT).state == STATE_ON
+
+
+@pytest.mark.usefixtures("device")
+async def test_poll_is_cached_and_removed_with_the_entry(
+    hass: HomeAssistant, hass_storage: dict[str, Any], freezer: FrozenDateTimeFactory
+) -> None:
+    """A successful poll is stored for the next start and deleted on removal."""
+    entry = await _setup(hass)
+    key = f"{DOMAIN}.{entry.entry_id}"
+    freezer.tick(timedelta(seconds=61))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert hass_storage[key]["data"]["info"]["model"] == "L430C"
+    assert await hass.config_entries.async_remove(entry.entry_id)
+    await hass.async_block_till_done()
+    assert key not in hass_storage
 
 
 async def test_unreachable_device_backs_off(hass: HomeAssistant, device: FakeSession) -> None:
