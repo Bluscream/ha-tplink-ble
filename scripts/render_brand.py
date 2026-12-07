@@ -1,4 +1,4 @@
-"""Render the brand PNGs from the SVG sources in docs/brand.
+"""Render the brand PNGs from docs/brand and the README banner from docs/banner.svg.
 
 Home Assistant serves custom integration brand images from the integration's
 ``brand`` folder: icon 256 px (512 px for @2x), logo 128 px high (256 px for @2x).
@@ -26,6 +26,7 @@ RENDERS = (
     ("dark_logo.svg", "dark_logo.png", "-h", 128),
     ("dark_logo.svg", "dark_logo@2x.png", "-h", 256),
 )
+BANNER = ROOT / "docs" / "banner.svg"
 
 
 def main() -> None:
@@ -43,6 +44,11 @@ def main() -> None:
             check=True,
         )
         print(f"{out.relative_to(ROOT)}")  # noqa: T201 - CLI output
+    banner = BANNER.with_suffix(".png")
+    subprocess.run(  # noqa: S603 - fixed argv built from repository paths
+        [resvg, "-w", "1280", str(BANNER), str(banner)], check=True
+    )
+    print(f"{banner.relative_to(ROOT)}")  # noqa: T201 - CLI output
 
 
 if __name__ == "__main__":

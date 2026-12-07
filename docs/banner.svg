@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 400" width="1280" height="400">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0d1730"/>
+      <stop offset="1" stop-color="#11306b"/>
+    </linearGradient>
+    <linearGradient id="tile" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#3b8cf0"/>
+      <stop offset="1" stop-color="#1747a6"/>
+    </linearGradient>
+  </defs>
+  <rect width="1280" height="400" rx="28" fill="url(#bg)"/>
+  <!-- Faint radio rings behind the icon -->
+  <g fill="none" stroke="#6aa8f5" stroke-width="3" opacity="0.12">
+    <circle cx="230" cy="200" r="170"/>
+    <circle cx="230" cy="200" r="230"/>
+    <circle cx="230" cy="200" r="290"/>
+  </g>
+  <!-- Icon, same drawing as brand/icon.svg, scaled to 280 px -->
+  <g transform="translate(90 60) scale(0.546875)">
+    <rect x="16" y="16" width="480" height="480" rx="104" fill="url(#tile)"/>
+    <g transform="translate(0 -75)">
+      <path d="M256 196 C318 196 360 240 360 296 C360 332 342 356 322 376 C310 388 304 400 304 414 L208 414 C208 400 202 388 190 376 C170 356 152 332 152 296 C152 240 194 196 256 196 Z" fill="#ffffff"/>
+      <rect x="212" y="424" width="88" height="18" rx="9" fill="#ffffff"/>
+      <rect x="224" y="450" width="64" height="16" rx="8" fill="#ffffff"/>
+      <path d="M222 266 L290 326 L256 356 L256 236 L290 266 L222 326" fill="none" stroke="#1747a6" stroke-width="18" stroke-linecap="round" stroke-linejoin="round"/>
+    </g>
+  </g>
+  <text x="440" y="170" font-family="Segoe UI, Inter, Arial, sans-serif" font-size="84" font-weight="700" fill="#f2f6f8">TP-Link Bluetooth</text>
+  <text x="442" y="232" font-family="Segoe UI, Inter, Arial, sans-serif" font-size="36" fill="#6aa8f5">Control Tapo bulbs without Wi-Fi</text>
+  <text x="442" y="290" font-family="Segoe UI, Inter, Arial, sans-serif" font-size="27" fill="#a9b8d6">No cloud · No Tapo app · ESPHome proxy support</text>
+</svg>
