@@ -16,6 +16,7 @@ from homeassistant.config_entries import SOURCE_REAUTH, ConfigFlow, ConfigFlowRe
 from homeassistant.const import CONF_ADDRESS, CONF_PASSWORD, CONF_USERNAME
 from homeassistant.core import callback
 from homeassistant.helpers.selector import (
+    BooleanSelector,
     NumberSelector,
     NumberSelectorConfig,
     NumberSelectorMode,
@@ -31,8 +32,10 @@ from .connection import DeviceConnection, DeviceNotReachableError
 from .const import (
     CONF_AUTH_HASH,
     CONF_CONNECTION_MODE,
+    CONF_POLLING,
     CONF_SCAN_INTERVAL,
     DEFAULT_CONNECTION_MODE,
+    DEFAULT_POLLING,
     DEFAULT_SCAN_INTERVAL,
     DOMAIN,
     MAX_SCAN_INTERVAL,
@@ -258,6 +261,7 @@ class TplinkBleOptionsFlow(OptionsFlow):
             return self.async_create_entry(
                 data={
                     CONF_CONNECTION_MODE: user_input[CONF_CONNECTION_MODE],
+                    CONF_POLLING: bool(user_input[CONF_POLLING]),
                     CONF_SCAN_INTERVAL: int(user_input[CONF_SCAN_INTERVAL]),
                 }
             )
@@ -273,6 +277,9 @@ class TplinkBleOptionsFlow(OptionsFlow):
                         translation_key=CONF_CONNECTION_MODE,
                     )
                 ),
+                probatio.Required(
+                    CONF_POLLING, default=options.get(CONF_POLLING, DEFAULT_POLLING)
+                ): BooleanSelector(),
                 probatio.Required(
                     CONF_SCAN_INTERVAL,
                     default=options.get(

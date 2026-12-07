@@ -43,12 +43,15 @@ async def async_setup_entry(hass: HomeAssistant, entry: TplinkBleConfigEntry) ->
     try:
         # With the last poll cached, the entities are known without connecting;
         # the first poll then runs in the background instead of delaying startup.
+        # Without polling there is no first poll: the next command reads the device.
+        # A device read for the first time is read once either way, as its
+        # entities depend on what it reports.
         cached = await coordinator.async_load_cache()
         if not cached:
             await coordinator.async_config_entry_first_refresh()
         entry.runtime_data = coordinator
         await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
-        if cached:
+        if cached and coordinator.polling:
             entry.async_create_background_task(
                 hass, coordinator.async_refresh(), f"{DOMAIN} first poll {entry.entry_id}"
             )

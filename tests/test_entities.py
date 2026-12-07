@@ -231,6 +231,53 @@ async def test_poll_is_cached_and_removed_with_the_entry(
     assert key not in hass_storage
 
 
+def _no_polling_entry(hass: HomeAssistant) -> MockConfigEntry:
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id=ADDRESS,
+        title="Desk Lamp",
+        data={"address": ADDRESS, CONF_AUTH_HASH: None},
+        options={"polling": False, "connection_mode": "on_demand", "scan_interval": 300},
+    )
+    entry.add_to_hass(hass)
+    return entry
+
+
+async def test_without_polling_commands_read_back(hass: HomeAssistant, device: FakeSession) -> None:
+    """Without polling, nothing is read on a schedule; a command reads the device back."""
+    entry = _no_polling_entry(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    coordinator = entry.runtime_data
+    assert coordinator.update_interval is None
+    # Changed outside Home Assistant, e.g. in the Tapo app.
+    device.info["hue"] = 200
+    device.info["color_temp"] = 0
+    reads = device.reads
+    await _light(hass, "turn_on", brightness=3)
+    # Read back in the same session: the outside change shows up too.
+    assert device.reads == reads + 1
+    state = hass.states.get(LIGHT)
+    assert state.attributes["color_mode"] == ColorMode.HS
+    assert state.attributes["hs_color"][0] == 200
+
+
+async def test_without_polling_restart_shows_the_saved_state(
+    hass: HomeAssistant, device: FakeSession, hass_storage: dict[str, Any]
+) -> None:
+    """Without polling, a restart neither waits for nor starts a connection."""
+    entry = _no_polling_entry(hass)
+    hass_storage[f"{DOMAIN}.{entry.entry_id}"] = {
+        "version": 1,
+        "key": f"{DOMAIN}.{entry.entry_id}",
+        "data": {"info": dict(BULB_INFO), "extras": {}},
+    }
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    assert device.reads == 0
+    assert hass.states.get(LIGHT).state == STATE_ON
+
+
 async def test_unreachable_device_backs_off(hass: HomeAssistant, device: FakeSession) -> None:
     """Regression: retrying every 30 s kept a proxy connecting and not scanning."""
     entry = await _setup(hass)

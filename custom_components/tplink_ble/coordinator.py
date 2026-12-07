@@ -9,15 +9,25 @@ from typing import TYPE_CHECKING, Any, Final
 from bleak.exc import BleakError
 from homeassistant.components.bluetooth import async_last_service_info
 from homeassistant.const import CONF_ADDRESS
+from homeassistant.core import callback
 from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers.storage import Store
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from kasa.exceptions import AuthenticationError, DeviceError, KasaException
 
-from .const import CONF_AUTH_HASH, CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL, DOMAIN
+from .const import (
+    CONF_AUTH_HASH,
+    CONF_POLLING,
+    CONF_SCAN_INTERVAL,
+    DEFAULT_POLLING,
+    DEFAULT_SCAN_INTERVAL,
+    DOMAIN,
+)
 from .kasa_ble import SERVICE_UUID, BleAdvertisement
 
 if TYPE_CHECKING:
+    from collections.abc import Awaitable, Callable
+
     from homeassistant.config_entries import ConfigEntry
     from homeassistant.core import HomeAssistant
 
@@ -62,14 +72,20 @@ class TplinkBleCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     def __init__(
         self, hass: HomeAssistant, entry: TplinkBleConfigEntry, connection: DeviceConnection
     ) -> None:
-        """Poll at the interval chosen in the options."""
+        """Poll at the interval chosen in the options, or not at all."""
         seconds = entry.options.get(CONF_SCAN_INTERVAL)
+        #: Without polling, the state comes from commands reading it back.
+        self.polling: bool = entry.options.get(CONF_POLLING, DEFAULT_POLLING)
         super().__init__(
             hass,
             _LOGGER,
             config_entry=entry,
             name=f"{DOMAIN} {entry.title}",
-            update_interval=timedelta(seconds=seconds) if seconds else DEFAULT_SCAN_INTERVAL,
+            update_interval=(
+                (timedelta(seconds=seconds) if seconds else DEFAULT_SCAN_INTERVAL)
+                if self.polling
+                else None
+            ),
         )
         self.connection = connection
         self.extras: dict[str, dict[str, Any]] = {}
@@ -80,7 +96,9 @@ class TplinkBleCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """Start from the last poll of a previous run, if there is one.
 
         Setup then does not wait for a Bluetooth connection, which takes
-        seconds; the entities stay unavailable until the first poll succeeds.
+        seconds. While polling, the entities stay unavailable until the first
+        poll succeeds; without polling, the last known state is all there is,
+        so it is shown until a command reads the device again.
         """
         cached = await self._store.async_load()
         if (
@@ -91,7 +109,7 @@ class TplinkBleCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             return False
         self.data = info
         self.extras = extras
-        self.last_update_success = False
+        self.last_update_success = not self.polling
         return True
 
     def _snapshot(self) -> dict[str, Any]:
@@ -142,27 +160,67 @@ class TplinkBleCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     async def async_set_device_info(self, params: dict[str, Any]) -> None:
         """Change the device and show the change right away.
 
-        A refresh would mean another round trip of seconds, so the new values
-        are merged into the last reply; the next poll reads the device again.
+        While polling, the new values are merged into the last reply; the next
+        poll reads the device again. Without polling, the device is read back
+        in the same session, which costs well under a second.
         """
-        await self.connection.run(lambda session: session.query("set_device_info", params))
-        if self.data is not None:
-            self.async_set_updated_data({**self.data, **params})
+
+        @callback
+        def _merge() -> None:
+            if self.data is not None:
+                self.async_set_updated_data({**self.data, **params})
+
+        await self._async_change(lambda session: session.query("set_device_info", params), _merge)
 
     async def async_set_extra(self, getter: str, params: dict[str, Any]) -> None:
         """Send the setter matching *getter* and merge *params* into its last reply."""
         setter = "set_" + getter.removeprefix("get_")
-        await self.connection.run(lambda session: session.query(setter, params))
-        current = self.extras.get(getter, {})
-        merged = {
-            key: {**current[key], **value}
-            if isinstance(value, dict) and isinstance(current.get(key), dict)
-            else value
-            for key, value in params.items()
-        }
-        self.extras = {**self.extras, getter: {**current, **merged}}
-        if self.data is not None:
-            self.async_set_updated_data(self.data)
+
+        @callback
+        def _merge() -> None:
+            current = self.extras.get(getter, {})
+            merged = {
+                key: {**current[key], **value}
+                if isinstance(value, dict) and isinstance(current.get(key), dict)
+                else value
+                for key, value in params.items()
+            }
+            self.extras = {**self.extras, getter: {**current, **merged}}
+            if self.data is not None:
+                self.async_set_updated_data(self.data)
+
+        await self._async_change(lambda session: session.query(setter, params), _merge)
+
+    async def _async_change(
+        self,
+        send: Callable[[BleSetupSession], Awaitable[Any]],
+        merge: Callable[[], None],
+    ) -> None:
+        """Send a change; show it from a read-back without polling, else by merging."""
+        if self.polling:
+            await self.connection.run(send)
+            merge()
+            return
+
+        async def _send_and_read(
+            session: BleSetupSession,
+        ) -> tuple[dict[str, Any], dict[str, dict[str, Any]]] | None:
+            await send(session)
+            try:
+                return await _poll(session)
+            except (KasaException, BleakError, TimeoutError) as ex:
+                # The change went through; only the read-back failed.
+                _LOGGER.debug("Reading back after a command failed: %s", ex)
+                return None
+
+        result = await self.connection.run(_send_and_read)
+        if result is None:
+            merge()
+            return
+        info, self.extras = result
+        self._failures = 0
+        self._store.async_delay_save(self._snapshot, _CACHE_SAVE_DELAY)
+        self.async_set_updated_data(info)
 
     async def async_query(self, method: str, params: dict[str, Any] | None = None) -> None:
         """Send a request whose reply does not matter."""

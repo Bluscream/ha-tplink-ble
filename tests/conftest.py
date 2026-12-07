@@ -124,6 +124,8 @@ class FakeSession:
         self.info = dict(info)
         self.extras = {method: dict(reply) for method, reply in BULB_EXTRAS.items()}
         self.queries: list[tuple[str, Any]] = []
+        #: How often the device info was read.
+        self.reads = 0
         self.rebooted: list[int] = []
         self.error: Exception | None = None
 
@@ -131,6 +133,7 @@ class FakeSession:
         """Return the device info."""
         if self.error is not None:
             raise self.error
+        self.reads += 1
         return dict(self.info)
 
     async def query(self, method: str, params: Any = None) -> dict[str, Any]:
