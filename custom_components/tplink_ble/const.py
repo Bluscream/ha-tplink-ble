@@ -12,9 +12,6 @@ TPLINK_DOMAIN: Final = "tplink"
 CONF_AUTH_HASH: Final = "auth_hash"
 CONF_CONNECTION_MODE: Final = "connection_mode"
 CONF_SCAN_INTERVAL: Final = "scan_interval"
-#: When off, the device is never read on a schedule; commands read it back instead.
-CONF_POLLING: Final = "polling"
-DEFAULT_POLLING: Final = True
 
 
 class ConnectionMode(StrEnum):

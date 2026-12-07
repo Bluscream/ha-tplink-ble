@@ -15,14 +15,7 @@ from homeassistant.helpers.storage import Store
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from kasa.exceptions import AuthenticationError, DeviceError, KasaException
 
-from .const import (
-    CONF_AUTH_HASH,
-    CONF_POLLING,
-    CONF_SCAN_INTERVAL,
-    DEFAULT_POLLING,
-    DEFAULT_SCAN_INTERVAL,
-    DOMAIN,
-)
+from .const import CONF_AUTH_HASH, CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL, DOMAIN
 from .kasa_ble import SERVICE_UUID, BleAdvertisement
 
 if TYPE_CHECKING:
@@ -74,8 +67,9 @@ class TplinkBleCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     ) -> None:
         """Poll at the interval chosen in the options, or not at all."""
         seconds = entry.options.get(CONF_SCAN_INTERVAL)
-        #: Without polling, the state comes from commands reading it back.
-        self.polling: bool = entry.options.get(CONF_POLLING, DEFAULT_POLLING)
+        #: Home Assistant's "Enable polling for changes" system option. Without
+        #: polling, the state comes from commands reading it back.
+        self.polling: bool = not entry.pref_disable_polling
         super().__init__(
             hass,
             _LOGGER,

@@ -41,13 +41,11 @@
       "init": {
         "data": {
           "connection_mode": "Connection",
-          "polling": "Poll the device",
           "scan_interval": "Update interval"
         },
         "data_description": {
-          "polling": "Read the state on a schedule. When off, the device is only contacted for commands, which read the state back in the same connection; changes made elsewhere (the Tapo app, the TP-Link integration, a wall switch) show up after the next command.",
           "connection_mode": "Staying connected makes commands instant, but holds one of the few connections of a Bluetooth proxy, keeps the Tapo app from connecting, and keeps the proxy busy reading the device several times a second.",
-          "scan_interval": "How often the state is read while polling. Each read takes several seconds when not staying connected."
+          "scan_interval": "How often the state is read while polling (System options → Enable polling for changes). Each read takes several seconds when not staying connected."
         }
       }
     }

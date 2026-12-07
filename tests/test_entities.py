@@ -237,7 +237,8 @@ def _no_polling_entry(hass: HomeAssistant) -> MockConfigEntry:
         unique_id=ADDRESS,
         title="Desk Lamp",
         data={"address": ADDRESS, CONF_AUTH_HASH: None},
-        options={"polling": False, "connection_mode": "on_demand", "scan_interval": 300},
+        # Home Assistant's "Enable polling for changes" system option, off.
+        pref_disable_polling=True,
     )
     entry.add_to_hass(hass)
     return entry

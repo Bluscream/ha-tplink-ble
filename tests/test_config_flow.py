@@ -163,7 +163,7 @@ async def test_already_configured(hass: HomeAssistant) -> None:
 
 @pytest.mark.usefixtures("device")
 async def test_options(hass: HomeAssistant) -> None:
-    """The connection mode, polling and the update interval are options."""
+    """The connection mode and the update interval are options."""
     entry = MockConfigEntry(
         domain=DOMAIN, unique_id=ADDRESS, data={"address": ADDRESS, CONF_AUTH_HASH: None}
     )
@@ -171,19 +171,14 @@ async def test_options(hass: HomeAssistant) -> None:
     assert await hass.config_entries.async_setup(entry.entry_id)
     result = await hass.config_entries.options.async_init(entry.entry_id)
     result = await hass.config_entries.options.async_configure(
-        result["flow_id"],
-        {CONF_CONNECTION_MODE: "persistent", "polling": False, CONF_SCAN_INTERVAL: 60},
+        result["flow_id"], {CONF_CONNECTION_MODE: "persistent", CONF_SCAN_INTERVAL: 60}
     )
     assert result["type"] is FlowResultType.CREATE_ENTRY
     await hass.async_block_till_done()
-    assert entry.options == {
-        CONF_CONNECTION_MODE: "persistent",
-        "polling": False,
-        CONF_SCAN_INTERVAL: 60,
-    }
-    # The entry reloaded with a persistent connection and without polling.
+    assert entry.options == {CONF_CONNECTION_MODE: "persistent", CONF_SCAN_INTERVAL: 60}
+    # The entry reloaded with a persistent connection.
     assert FakeConnection.instances[-1].persistent
-    assert entry.runtime_data.update_interval is None
+    assert entry.runtime_data.update_interval is not None
 
 
 @pytest.mark.usefixtures("device")

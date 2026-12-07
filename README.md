@@ -74,8 +74,16 @@ Assistant asks you to log in again.
 | Option | Default | What it does |
 | :--- | :--- | :--- |
 | Connection | Connect when needed | Connecting takes 6–30 seconds. *Stay connected* makes commands instant, but holds one of the few connections a Bluetooth proxy has (about three), keeps the Tapo app and TP-Link Toolkit from connecting to the device, and keeps the proxy reading the device several times a second. The state is still read at the update interval. |
-| Poll the device | On | Read the state on a schedule. When off, the device is only contacted for commands: each command reads the state back in the same connection (well under a second extra), and after a restart the last known state is shown without connecting. Changes made elsewhere (the Tapo app, the TP-Link integration, a wall switch) then show up with the next command, or with **Update entity**. |
 | Update interval | 300 s | How often the state is read while polling. A failed read is retried after 30 seconds, then less often while the device stays unreachable. |
+
+### Without polling
+
+Polling can be turned off per device with Home Assistant's own switch: the device entry's menu
+→ **System options** → **Enable polling for changes**. The device is then only contacted for
+commands: each command reads the state back in the same connection (well under a second
+extra), and after a restart the last known state is shown without connecting. Changes made
+elsewhere (the Tapo app, the TP-Link integration, a wall switch) show up with the next
+command, or with **Update entity**.
 
 A device serves one Bluetooth connection at a time. In *Connect when needed* mode the connection is
 closed 30 seconds after the last request, and logins to one device are at least 5 seconds apart:
