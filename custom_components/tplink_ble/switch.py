@@ -51,6 +51,10 @@ class AutoUpdateSwitch(TplinkBleEntity, SwitchEntity):
         await self._async_set(enable=False)
 
     async def _async_set(self, *, enable: bool) -> None:
-        # The device rejects the flag alone (-1001); it wants the whole settings.
-        settings = {**self.coordinator.extras.get(AUTO_UPDATE, {}), "enable": enable}
-        await self._async_command(self.coordinator.async_set_extra(AUTO_UPDATE, settings))
+        # The device rejects the flag alone (-1001); it wants the whole settings,
+        # read fresh so changes made in the Tapo app are kept.
+        await self._async_command(
+            self.coordinator.async_set_extra(
+                AUTO_UPDATE, lambda current: {**current, "enable": enable}
+            )
+        )

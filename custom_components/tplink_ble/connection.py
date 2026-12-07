@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING, TypeVar
 from bleak.exc import BleakError
 from bleak_retry_connector import BleakClientWithServiceCache, establish_connection
 from homeassistant.components.bluetooth import async_ble_device_from_address
-from kasa.exceptions import KasaException
+from kasa.exceptions import AuthenticationError, DeviceError, KasaException
 
 from .const import DOMAIN, IDLE_DISCONNECT, SESSION_GAP
 from .kasa_ble import BleSetupSession, open_session
@@ -90,25 +90,56 @@ class DeviceConnection:
         """Return whether a session is open."""
         return self._session is not None
 
+    @property
+    def closed(self) -> bool:
+        """Return whether the connection was closed for good."""
+        return self._closed
+
     async def run(self, work: Callable[[BleSetupSession], Awaitable[_T]]) -> _T:
-        """Run *work* with a logged-in session, connecting if needed."""
+        """Run *work* with a logged-in session, connecting if needed.
+
+        The work runs in a task of its own, so closing the connection cancels
+        only it: the caller (an automation, say) gets ``ConnectionClosedError``
+        instead of being cancelled itself.
+        """
         async with self._lock:
             if self._closed:
                 msg = f"The connection to {self._address} is closed"
                 raise ConnectionClosedError(msg)
             self._cancel_idle()
-            self._work = asyncio.current_task()
+            task: asyncio.Task[_T] = asyncio.create_task(self._run(work))
+            self._work = task
             try:
-                session = await self._ensure_session()
-                return await work(session)
-            except BaseException:
-                # Includes cancellation: a request cut off mid-write leaves
-                # the link unusable.
-                await asyncio.shield(self._close())
+                return await task
+            except asyncio.CancelledError:
+                if task.cancelled():
+                    # Cancelled before it started, the work never closed the
+                    # session itself; a cut-off request leaves it unusable.
+                    await asyncio.shield(self._close())
+                current = asyncio.current_task()
+                if self.closed and task.cancelled() and not (current and current.cancelling()):
+                    msg = f"The connection to {self._address} was closed"
+                    raise ConnectionClosedError(msg) from None
                 raise
             finally:
                 self._work = None
                 self._schedule_idle()
+
+    async def _run(self, work: Callable[[BleSetupSession], Awaitable[_T]]) -> _T:
+        try:
+            session = await self._ensure_session()
+            return await work(session)
+        except DeviceError as ex:
+            # The device answered and refused (a bad parameter, say): the link
+            # is fine. A rejected login is different, the session is not set up.
+            if isinstance(ex, AuthenticationError):
+                await asyncio.shield(self._close())
+            raise
+        except BaseException:
+            # Includes cancellation: a request cut off mid-write leaves the
+            # link unusable.
+            await asyncio.shield(self._close())
+            raise
 
     async def close(self) -> None:
         """Close the session for good, e.g. when the entry unloads.
@@ -118,7 +149,7 @@ class DeviceConnection:
         """
         self._closed = True
         self._cancel_idle()
-        if self._work is not None and self._work is not asyncio.current_task():
+        if self._work is not None:
             self._work.cancel()
         async with self._lock:
             await self._close()
@@ -142,7 +173,10 @@ class DeviceConnection:
             msg = f"No Bluetooth adapter or proxy can reach {self._address}"
             raise DeviceNotReachableError(msg)
         started = self._hass.loop.time()
-        generation = self._generation + 1
+        # Taken before connecting: a failed attempt's late disconnect callback
+        # must not match the next attempt's session.
+        self._generation += 1
+        generation = self._generation
         stack = AsyncExitStack()
         try:
             client = await establish_connection(
@@ -165,7 +199,7 @@ class DeviceConnection:
             await self._abandon(stack)
             raise
         _LOGGER.debug("Connected to %s in %.1f s", self._address, self._hass.loop.time() - started)
-        self._stack, self._session, self._generation = stack, session, generation
+        self._stack, self._session = stack, session
         return session
 
     def _ble_device(self) -> BLEDevice | None:
@@ -173,17 +207,22 @@ class DeviceConnection:
 
     async def _abandon(self, stack: AsyncExitStack) -> None:
         """Clean up a connection attempt that failed; it counts as a session."""
-        _last_closed(self._hass)[self._address] = self._hass.loop.time()
-        with contextlib.suppress(KasaException, BleakError, TimeoutError):
-            await asyncio.shield(stack.aclose())
+        try:
+            with contextlib.suppress(KasaException, BleakError, TimeoutError):
+                await asyncio.shield(stack.aclose())
+        finally:
+            # The pause between sessions counts from the end of the disconnect.
+            _last_closed(self._hass)[self._address] = self._hass.loop.time()
 
     async def _close(self) -> None:
         stack, self._stack, self._session = self._stack, None, None
         if stack is None:
             return
-        _last_closed(self._hass)[self._address] = self._hass.loop.time()
-        with contextlib.suppress(KasaException, BleakError, TimeoutError):
-            await stack.aclose()
+        try:
+            with contextlib.suppress(KasaException, BleakError, TimeoutError):
+                await stack.aclose()
+        finally:
+            _last_closed(self._hass)[self._address] = self._hass.loop.time()
         _LOGGER.debug("Disconnected from %s", self._address)
 
     def _on_disconnected(self, generation: int) -> None:

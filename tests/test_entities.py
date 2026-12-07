@@ -150,9 +150,17 @@ def test_to_percent() -> None:
 
 
 async def test_rejected_login_starts_reauth(hass: HomeAssistant, device: FakeSession) -> None:
-    """A rejected login asks the user to log in again instead of retrying forever."""
+    """Rejected logins in a row ask the user to log in again instead of retrying forever.
+
+    Regression: a single rejection, which can be handshake trouble, already
+    stopped polling for good.
+    """
     entry = await _setup(hass)
     device.error = AuthenticationError("rejected")
+    for _ in range(2):
+        await entry.runtime_data.async_refresh()
+        await hass.async_block_till_done()
+        assert hass.config_entries.flow.async_progress_by_handler(DOMAIN) == []
     await entry.runtime_data.async_refresh()
     await hass.async_block_till_done()
     flows = hass.config_entries.flow.async_progress_by_handler(DOMAIN)

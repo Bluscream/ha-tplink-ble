@@ -20,6 +20,7 @@
       }
     },
     "error": {
+      "no_answer": "The device did not answer the login. It may be set up with a different TP-Link account, or out of reach of Bluetooth adapters and proxies.",
       "invalid_auth": "The device did not accept this account. Use the account it was set up with in the Tapo app.",
       "not_reachable": "No Bluetooth adapter or proxy can reach the device right now.",
       "cannot_connect": "Could not log in to the device over Bluetooth. Move a Bluetooth adapter or proxy closer and try again."
@@ -33,7 +34,8 @@
       "not_supported": "This device uses a Bluetooth protocol that is not supported yet.",
       "not_reachable": "No Bluetooth adapter or proxy can reach the device right now.",
       "cannot_connect": "Could not log in to the device over Bluetooth. Move a Bluetooth adapter or proxy closer and try again.",
-      "invalid_auth": "The device did not accept the login."
+      "invalid_auth": "The device did not accept the login.",
+      "no_answer": "The device did not answer the login. It may be set up with a different TP-Link account, or out of reach of Bluetooth adapters and proxies."
     }
   },
   "options": {

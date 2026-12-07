@@ -5,14 +5,12 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING
 
-from bleak.exc import BleakError
 from homeassistant.components.button import ButtonEntity
 from homeassistant.components.button.const import ButtonDeviceClass
 from homeassistant.const import EntityCategory
-from homeassistant.exceptions import HomeAssistantError
-from kasa.exceptions import KasaException
+from kasa.exceptions import _ConnectionError
 
-from .const import DOMAIN, REBOOT_DELAY
+from .const import REBOOT_DELAY
 from .entity import TplinkBleEntity
 
 if TYPE_CHECKING:
@@ -48,8 +46,12 @@ async def _reboot(session: BleSetupSession) -> None:
 async def _factory_reset(session: BleSetupSession) -> None:
     try:
         await session.query("device_reset")
-    except (KasaException, BleakError, TimeoutError) as ex:
-        # The device erases itself and drops the link, often before answering.
+    except (TimeoutError, _ConnectionError) as ex:
+        # The device erases itself and drops the link, often before answering:
+        # no reply, or the link going quiet, means it got the request. A
+        # failed write (a BleakError, or any other error) is still reported.
+        if isinstance(ex, _ConnectionError) and "stopped receiving" not in str(ex):
+            raise
         _LOGGER.debug("No answer to device_reset, assuming it worked: %s", ex)
 
 
@@ -81,13 +83,7 @@ class TplinkBleRefreshButton(TplinkBleEntity, ButtonEntity):
 
     async def async_press(self) -> None:
         """Read the device; a failure is reported on the button press."""
-        await self.coordinator.async_refresh()
-        if not self.coordinator.last_update_success:
-            raise HomeAssistantError(
-                translation_domain=DOMAIN,
-                translation_key="device_error",
-                translation_placeholders={"error": str(self.coordinator.last_exception)},
-            )
+        await self.coordinator.async_read_now()
 
 
 class TplinkBleFactoryResetButton(TplinkBleEntity, ButtonEntity):

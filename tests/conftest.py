@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+from contextlib import asynccontextmanager
 from typing import TYPE_CHECKING, Any
-from unittest.mock import patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from bleak.backends.device import BLEDevice
@@ -19,7 +20,7 @@ from kasa.exceptions import DeviceError
 from custom_components.tplink_ble.kasa_ble import SERVICE_UUID
 
 if TYPE_CHECKING:
-    from collections.abc import Awaitable, Callable, Generator
+    from collections.abc import AsyncIterator, Awaitable, Callable, Generator
 
     from homeassistant.core import HomeAssistant
 
@@ -45,7 +46,7 @@ BULB_INFO: dict[str, Any] = {
     "overheated": False,
     "signal_level": 2,
     "rssi": -61,
-    "ssid": "SG9tZQ==",
+    "ssid": "Home",  # the session decodes the Base64 name
     "default_states": {"type": "last_states", "state": {}},
 }
 
@@ -70,6 +71,13 @@ BULB_EXTRAS: dict[str, dict[str, Any]] = {
 @pytest.fixture(autouse=True)
 def auto_enable_custom_integrations(enable_custom_integrations: None) -> None:
     """Load the integration from custom_components."""
+
+
+@pytest.fixture(autouse=True)
+def no_jitter() -> Generator[None]:
+    """Make the random spread of polls and retries zero, so timings are exact."""
+    with patch("custom_components.tplink_ble.coordinator.random.random", return_value=0.0):
+        yield
 
 
 @pytest.fixture(autouse=True)
@@ -181,6 +189,53 @@ class FakeConnection:
     async def close(self) -> None:
         """Record closing."""
         self.closed = True
+
+
+MODULE = "custom_components.tplink_ble.connection"
+
+
+class Stack:
+    """Patched Bluetooth stack under DeviceConnection: counts connections and sessions."""
+
+    def __init__(self) -> None:
+        """Start with a reachable device."""
+        self.device: object | None = object()
+        self.connects = 0
+        self.sessions_open = 0
+        self.client = MagicMock()
+        self.client.disconnect = AsyncMock()
+        self.session = FakeSession({"model": "L430C"})
+        self.auth_hash: bytes | None = None
+        self.disconnected_callback: Any = None
+
+    async def establish(self, _cls: object, _device: object, _name: str, **kwargs: Any) -> Any:
+        """Stand in for bleak_retry_connector.establish_connection."""
+        self.connects += 1
+        self.disconnected_callback = kwargs["disconnected_callback"]
+        return self.client
+
+    @asynccontextmanager
+    async def open_session(self, client: object, *, auth_hash: bytes | None) -> AsyncIterator[Any]:
+        """Stand in for kasa_ble.open_session."""
+        assert client is self.client
+        self.auth_hash = auth_hash
+        self.sessions_open += 1
+        try:
+            yield self.session
+        finally:
+            self.sessions_open -= 1
+
+
+@pytest.fixture
+def stack() -> Generator[Stack]:
+    """Patch device lookup, connection and login under a real DeviceConnection."""
+    fake = Stack()
+    with (
+        patch(f"{MODULE}.async_ble_device_from_address", lambda *_a, **_k: fake.device),
+        patch(f"{MODULE}.establish_connection", fake.establish),
+        patch(f"{MODULE}.open_session", fake.open_session),
+    ):
+        yield fake
 
 
 @pytest.fixture

@@ -118,10 +118,16 @@ class PowerOnSelect(TplinkBleEntity, SelectEntity):
 
     async def async_select_option(self, option: str) -> None:
         """Store the mode; the custom state is the light's current state."""
-        default_states: dict[str, Any] = {"type": option}
-        if option == OPTION_CURRENT:
-            # The device rejects a custom state without all four values (-1001).
-            default_states["state"] = {key: self.info.get(key, 0) for key in _STATE_KEYS}
-        await self._async_command(
-            self.coordinator.async_set_device_info({"default_states": default_states})
-        )
+        if option != OPTION_CURRENT:
+            await self._async_command(
+                self.coordinator.async_set_device_info({"default_states": {"type": option}})
+            )
+            return
+
+        def _current(info: dict[str, Any]) -> dict[str, Any]:
+            # Taken from a fresh read: the last poll may be minutes old. The
+            # device rejects a custom state without all four values (-1001).
+            state = {key: info.get(key, 0) for key in _STATE_KEYS}
+            return {"default_states": {"type": option, "state": state}}
+
+        await self._async_command(self.coordinator.async_update_device_info(_current))

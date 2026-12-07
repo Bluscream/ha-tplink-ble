@@ -39,7 +39,7 @@ from .const import (
     MIN_SCAN_INTERVAL,
     ConnectionMode,
 )
-from .credentials import account_secret, encode_secret, tplink_secret
+from .credentials import account_secret, decode_secret, encode_secret, tplink_secret
 from .kasa_ble import SERVICE_UUID, BleAdvertisement
 
 if TYPE_CHECKING:
@@ -197,12 +197,27 @@ class TplinkBleConfigFlow(ConfigFlow, domain=DOMAIN):
         self._address = entry_data[CONF_ADDRESS]
         self._name = self._get_reauth_entry().title
         self.context["title_placeholders"] = {"name": self._name}
-        secret = tplink_secret(self.hass, self._address)
-        if secret is not None and await self._async_validate(secret) is None:
-            return self.async_update_reload_and_abort(
-                self._get_reauth_entry(),
-                data_updates={CONF_AUTH_HASH: encode_secret(secret)},
-            )
+        # The login may have failed for a passing reason, or the device may
+        # have been unbound again: try what is known before asking.
+        info = async_last_service_info(self.hass, self._address, connectable=True)
+        bound = (
+            info is None or SERVICE_UUID not in info.service_data or _advertisement(info).is_bound
+        )
+        candidates: list[bytes | None] = []
+        if not bound:
+            candidates.append(None)
+        for secret in (
+            decode_secret(entry_data.get(CONF_AUTH_HASH)),
+            tplink_secret(self.hass, self._address),
+        ):
+            if secret is not None and secret not in candidates:
+                candidates.append(secret)
+        for secret in candidates:
+            if await self._async_validate(secret) is None:
+                return self.async_update_reload_and_abort(
+                    self._get_reauth_entry(),
+                    data_updates={CONF_AUTH_HASH: encode_secret(secret)},
+                )
         return await self.async_step_account()
 
     def _select(self, info: BluetoothServiceInfoBleak) -> None:
@@ -216,7 +231,7 @@ class TplinkBleConfigFlow(ConfigFlow, domain=DOMAIN):
         error = await self._async_validate(secret)
         if error is None:
             return self._create(secret)
-        if ask_on_failure and error == "invalid_auth":
+        if ask_on_failure and error in ("invalid_auth", "no_answer"):
             return await self.async_step_account()
         return self.async_abort(reason=error)
 
@@ -233,9 +248,9 @@ class TplinkBleConfigFlow(ConfigFlow, domain=DOMAIN):
             return "not_reachable"
         except (KasaException, BleakError, TimeoutError) as ex:
             # A device bound to another account stops answering instead of
-            # rejecting the login, which looks like a timeout.
+            # rejecting the login, which looks the same as a weak signal.
             _LOGGER.info("Login to %s failed: %s", self._name, ex)
-            return "invalid_auth" if secret is not None else "cannot_connect"
+            return "no_answer" if secret is not None else "cannot_connect"
         finally:
             await connection.close()
         if self.source != SOURCE_REAUTH:

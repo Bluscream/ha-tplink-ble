@@ -109,12 +109,13 @@ async def test_bound_device_asks_for_the_account(hass: HomeAssistant, device: Fa
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "account"
 
-    # A device bound to another account stops answering instead of rejecting.
+    # A device bound to another account stops answering instead of rejecting,
+    # which looks the same as a weak signal; the message names both.
     device.error = KasaTimeoutError("no answer")
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"], {"username": "a@example.com", "password": "wrong"}
     )
-    assert result["errors"] == {"base": "invalid_auth"}
+    assert result["errors"] == {"base": "no_answer"}
 
     device.error = None
     result = await hass.config_entries.flow.async_configure(

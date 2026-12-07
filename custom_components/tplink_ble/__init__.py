@@ -7,6 +7,7 @@ integration, so automations can choose between Wi-Fi and Bluetooth.
 
 from __future__ import annotations
 
+import asyncio
 from typing import TYPE_CHECKING, Any, Final
 
 from homeassistant.const import CONF_ADDRESS, EVENT_HOMEASSISTANT_STOP, Platform
@@ -14,11 +15,20 @@ from homeassistant.helpers.storage import Store
 
 from .connection import DeviceConnection
 from .const import CONF_AUTH_HASH, CONF_CONNECTION_MODE, DOMAIN, ConnectionMode
-from .coordinator import CACHE_VERSION, TplinkBleConfigEntry, TplinkBleCoordinator, cache_key
+from .coordinator import (
+    CACHE_VERSION,
+    TplinkBleConfigEntry,
+    TplinkBleCoordinator,
+    cache_key,
+    jittered,
+)
 from .credentials import decode_secret
 
 if TYPE_CHECKING:
     from homeassistant.core import Event, HomeAssistant
+
+#: The first background poll starts up to a fifth of this many seconds late.
+_FIRST_POLL_SPREAD: Final = 60.0
 
 PLATFORMS: Final = [
     Platform.BINARY_SENSOR,
@@ -53,7 +63,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: TplinkBleConfigEntry) ->
         await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
         if cached and coordinator.polling:
             entry.async_create_background_task(
-                hass, coordinator.async_refresh(), f"{DOMAIN} first poll {entry.entry_id}"
+                hass, _async_first_poll(coordinator), f"{DOMAIN} first poll {entry.entry_id}"
             )
     except BaseException:
         await connection.close()
@@ -64,22 +74,31 @@ async def async_setup_entry(hass: HomeAssistant, entry: TplinkBleConfigEntry) ->
         await connection.close()
 
     entry.async_on_unload(hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, _async_stop))
-    options = dict(entry.options)
+    loaded = (dict(entry.options), entry.pref_disable_polling)
 
     async def _async_options_changed(hass: HomeAssistant, entry: TplinkBleConfigEntry) -> None:
         # Reconnecting takes seconds; a rename alone does not need it.
-        if dict(entry.options) != options:
+        if (dict(entry.options), entry.pref_disable_polling) != loaded:
             await hass.config_entries.async_reload(entry.entry_id)
 
     entry.async_on_unload(entry.add_update_listener(_async_options_changed))
     return True
 
 
+async def _async_first_poll(coordinator: TplinkBleCoordinator) -> None:
+    """Poll after a short random delay, so devices sharing a proxy do not all connect at once."""
+    await asyncio.sleep(jittered(_FIRST_POLL_SPREAD) - _FIRST_POLL_SPREAD)
+    await coordinator.async_refresh()
+
+
 async def async_unload_entry(hass: HomeAssistant, entry: TplinkBleConfigEntry) -> bool:
-    """Unload the entities and close the connection."""
+    """Unload the entities, close the connection and write the cache."""
     unloaded = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
     if unloaded:
         await entry.runtime_data.connection.close()
+        # Writing now drops the pending delayed write, which would otherwise
+        # recreate the file after the entry is removed.
+        await entry.runtime_data.async_flush_cache()
     return unloaded
 
 

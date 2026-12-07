@@ -51,6 +51,9 @@ class TplinkBleEntity(CoordinatorEntity[TplinkBleCoordinator]):
         try:
             await command
         except (KasaException, BleakError, TimeoutError) as ex:
+            # Without polling, commands are the only reads: let them notice a
+            # login that stopped working, by the same rule as polls.
+            self.coordinator.note_command_failure(ex)
             raise HomeAssistantError(
                 translation_domain=DOMAIN,
                 translation_key="device_error",

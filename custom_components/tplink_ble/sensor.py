@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import base64
-import binascii
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, Final
@@ -15,6 +13,7 @@ from homeassistant.components.bluetooth import (
     BluetoothServiceInfoBleak,
     async_last_service_info,
     async_register_callback,
+    async_track_unavailable,
 )
 from homeassistant.components.sensor import (
     SensorDeviceClass,
@@ -56,16 +55,6 @@ async def async_setup_entry(
     async_add_entities(entities)
 
 
-def _ssid(value: Any) -> str | None:  # noqa: ANN401 - raw device value
-    """Decode the Base64 network name the device reports."""
-    if not isinstance(value, str):
-        return None
-    try:
-        return base64.b64decode(value, validate=True).decode()
-    except binascii.Error, ValueError:
-        return value
-
-
 @dataclass(frozen=True, kw_only=True)
 class InfoSensorDescription(SensorEntityDescription):
     """A value from the device info, with an optional conversion."""
@@ -89,12 +78,12 @@ INFO_SENSORS: Final = (
         entity_category=EntityCategory.DIAGNOSTIC,
         entity_registry_enabled_default=False,
     ),
+    # The session already decodes the Base64 network name.
     InfoSensorDescription(
         key="ssid",
         translation_key="ssid",
         entity_category=EntityCategory.DIAGNOSTIC,
         entity_registry_enabled_default=False,
-        convert=_ssid,
     ),
 )
 
@@ -159,16 +148,25 @@ class TplinkBleRssiSensor(TplinkBleEntity, SensorEntity):
                 BluetoothScanningMode.PASSIVE,
             )
         )
+        # Home Assistant drops a device it has not heard from for a while.
+        self.async_on_remove(
+            async_track_unavailable(self.hass, self._async_gone, address, connectable=False)
+        )
 
     @property
     def available(self) -> bool:
-        """Return whether an advertisement was seen."""
+        """Return whether the device is currently heard."""
         return self._attr_native_value is not None
 
     def _read_last_advertisement(self) -> None:
         address: str = self.coordinator.config_entry.data[CONF_ADDRESS]
-        if (info := async_last_service_info(self.hass, address, connectable=False)) is not None:
-            self._attr_native_value = info.rssi
+        info = async_last_service_info(self.hass, address, connectable=False)
+        self._attr_native_value = info.rssi if info is not None else None
+
+    @callback
+    def _async_gone(self, _info: BluetoothServiceInfoBleak) -> None:
+        self._attr_native_value = None
+        self.async_write_ha_state()
 
     @callback
     def _handle_coordinator_update(self) -> None:

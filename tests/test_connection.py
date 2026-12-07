@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 from contextlib import asynccontextmanager
 from typing import TYPE_CHECKING, Any
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, patch
 
 import pytest
 from bleak.exc import BleakError
@@ -18,58 +18,12 @@ from custom_components.tplink_ble.connection import (
     DeviceNotReachableError,
 )
 
-from .conftest import ADDRESS, FakeSession
+from .conftest import ADDRESS, MODULE, Stack
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncIterator, Generator
+    from collections.abc import AsyncIterator
 
     from homeassistant.core import HomeAssistant
-
-MODULE = "custom_components.tplink_ble.connection"
-
-
-class Stack:
-    """Patched Bluetooth stack: counts connections and sessions."""
-
-    def __init__(self) -> None:
-        """Start with a reachable device."""
-        self.device: object | None = object()
-        self.connects = 0
-        self.sessions_open = 0
-        self.client = MagicMock()
-        self.client.disconnect = AsyncMock()
-        self.session = FakeSession({"model": "L430C"})
-        self.auth_hash: bytes | None = None
-        self.disconnected_callback: Any = None
-
-    async def establish(self, _cls: object, _device: object, _name: str, **kwargs: Any) -> Any:
-        """Stand in for bleak_retry_connector.establish_connection."""
-        self.connects += 1
-        self.disconnected_callback = kwargs["disconnected_callback"]
-        return self.client
-
-    @asynccontextmanager
-    async def open_session(self, client: object, *, auth_hash: bytes | None) -> AsyncIterator[Any]:
-        """Stand in for kasa_ble.open_session."""
-        assert client is self.client
-        self.auth_hash = auth_hash
-        self.sessions_open += 1
-        try:
-            yield self.session
-        finally:
-            self.sessions_open -= 1
-
-
-@pytest.fixture
-def stack() -> Generator[Stack]:
-    """Patch device lookup, connection and login."""
-    fake = Stack()
-    with (
-        patch(f"{MODULE}.async_ble_device_from_address", lambda *_a, **_k: fake.device),
-        patch(f"{MODULE}.establish_connection", fake.establish),
-        patch(f"{MODULE}.open_session", fake.open_session),
-    ):
-        yield fake
 
 
 async def _info(session: Any) -> dict[str, Any]:
@@ -210,7 +164,9 @@ async def test_close_cancels_a_pending_connect(hass: HomeAssistant, stack: Stack
         await started.wait()
         async with asyncio.timeout(1):
             await conn.close()
-        with pytest.raises(asyncio.CancelledError):
+        # Only the connection's own work is cancelled; the caller (an
+        # automation, say) gets an error instead of being cancelled itself.
+        with pytest.raises(ConnectionClosedError):
             await request
     assert stack.sessions_open == 0
 

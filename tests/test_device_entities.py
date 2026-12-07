@@ -6,8 +6,10 @@ from typing import TYPE_CHECKING
 
 import pytest
 from homeassistant.const import ATTR_ENTITY_ID, STATE_OFF, STATE_ON, STATE_UNAVAILABLE
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
-from kasa.exceptions import KasaException
+from kasa.exceptions import KasaException, _ConnectionError
+from kasa.exceptions import TimeoutError as KasaTimeoutError
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.tplink_ble.const import CONF_AUTH_HASH, DOMAIN
@@ -77,21 +79,30 @@ async def test_risky_and_noisy_entities_start_disabled(hass: HomeAssistant) -> N
 
 
 async def test_factory_reset(hass: HomeAssistant, device: FakeSession) -> None:
-    """The reset is sent; the device dropping the link before answering is fine."""
+    """The reset is sent; the device dropping the link before answering is fine.
+
+    Regression: a request that never reached the device was reported as done.
+    """
     await _setup(hass)
     await _call(hass, "button", "press", "button.desk_lamp_factory_reset")
     assert device.queries[-1] == ("device_reset", None)
 
     original = device.query
+    raised: list[Exception] = []
 
-    async def _drop(method: str, params: object = None) -> dict[str, object]:
+    async def _fail(method: str, params: object = None) -> dict[str, object]:
         if method == "device_reset":
-            msg = "link lost"
-            raise KasaException(msg)
+            raise raised[-1]
         return await original(method, params)
 
-    device.query = _drop  # type: ignore[method-assign]
+    device.query = _fail  # type: ignore[method-assign]
+    raised.append(_ConnectionError("BLE link stopped receiving data"))
     await _call(hass, "button", "press", "button.desk_lamp_factory_reset")
+    raised.append(KasaTimeoutError("no answer"))
+    await _call(hass, "button", "press", "button.desk_lamp_factory_reset")
+    raised.append(KasaException("write failed"))
+    with pytest.raises(HomeAssistantError, match="write failed"):
+        await _call(hass, "button", "press", "button.desk_lamp_factory_reset")
 
 
 async def test_auto_update_switch_sends_all_settings(
