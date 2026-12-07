@@ -180,6 +180,25 @@ async def test_failed_poll_is_retried_soon(hass: HomeAssistant, device: FakeSess
     assert getattr(coordinator.last_exception, "retry_after", None) == 30
 
 
+async def test_unreachable_device_backs_off(hass: HomeAssistant, device: FakeSession) -> None:
+    """Regression: retrying every 30 s kept a proxy connecting and not scanning."""
+    entry = await _setup(hass)
+    coordinator = entry.runtime_data
+    device.error = KasaException("connection failed")
+    delays = []
+    for _ in range(6):
+        await coordinator.async_refresh()
+        delays.append(getattr(coordinator.last_exception, "retry_after", None))
+    # Doubling from 30 s, capped at the 5 minute update interval.
+    assert delays == [30, 60, 120, 240, 300, 300]
+
+    device.error = None
+    await coordinator.async_refresh()
+    device.error = KasaException("once more")
+    await coordinator.async_refresh()
+    assert getattr(coordinator.last_exception, "retry_after", None) == 30
+
+
 async def test_signal_sensor_follows_advertisements(
     hass: HomeAssistant, device: FakeSession
 ) -> None:

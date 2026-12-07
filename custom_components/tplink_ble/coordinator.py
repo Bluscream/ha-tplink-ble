@@ -25,7 +25,8 @@ if TYPE_CHECKING:
 
 _LOGGER = logging.getLogger(__name__)
 
-#: Seconds until the next attempt after a failed poll.
+#: Seconds until the next attempt after the first failed poll; doubles with
+#: each further failure, up to the update interval.
 _RETRY_AFTER = 30.0
 
 GRADUALLY: Final = "get_on_off_gradually_info"
@@ -62,6 +63,19 @@ class TplinkBleCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         )
         self.connection = connection
         self.extras: dict[str, dict[str, Any]] = {}
+        self._failures = 0
+
+    def _backoff(self) -> float:
+        """Back off while the device stays unreachable.
+
+        Each attempt keeps a Bluetooth proxy connecting for up to tens of
+        seconds, and a connecting ESPHome proxy stops scanning: retrying a
+        device out of range every 30 seconds starves the other devices of
+        that proxy.
+        """
+        interval = self.update_interval.total_seconds() if self.update_interval else _RETRY_AFTER
+        delay: float = _RETRY_AFTER * 2 ** (self._failures - 1)
+        return min(delay, max(interval, _RETRY_AFTER))
 
     async def _async_update_data(self) -> dict[str, Any]:
         try:
@@ -76,7 +90,9 @@ class TplinkBleCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 raise ConfigEntryAuthFailed(msg) from ex
             # Single failures are normal over Bluetooth; try again soon rather
             # than leaving the device unavailable for a whole interval.
-            raise UpdateFailed(str(ex), retry_after=_RETRY_AFTER) from ex
+            self._failures += 1
+            raise UpdateFailed(str(ex), retry_after=self._backoff()) from ex
+        self._failures = 0
         return info
 
     def needs_account(self) -> bool:
