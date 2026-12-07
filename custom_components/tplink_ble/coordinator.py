@@ -1,0 +1,91 @@
+"""Polls a device's state over Bluetooth."""
+
+from __future__ import annotations
+
+import logging
+from datetime import timedelta
+from typing import TYPE_CHECKING, Any
+
+from bleak.exc import BleakError
+from homeassistant.components.bluetooth import async_last_service_info
+from homeassistant.const import CONF_ADDRESS
+from homeassistant.exceptions import ConfigEntryAuthFailed
+from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
+from kasa.exceptions import AuthenticationError, KasaException
+
+from .const import CONF_AUTH_HASH, CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL, DOMAIN
+from .kasa_ble import SERVICE_UUID, BleAdvertisement
+
+if TYPE_CHECKING:
+    from homeassistant.config_entries import ConfigEntry
+    from homeassistant.core import HomeAssistant
+
+    from .connection import DeviceConnection
+    from .kasa_ble import BleSetupSession
+
+_LOGGER = logging.getLogger(__name__)
+
+#: Seconds until the next attempt after a failed poll.
+_RETRY_AFTER = 30.0
+
+type TplinkBleConfigEntry = ConfigEntry[TplinkBleCoordinator]
+
+
+class TplinkBleCoordinator(DataUpdateCoordinator[dict[str, Any]]):
+    """Holds the device's last ``get_device_info`` reply."""
+
+    config_entry: TplinkBleConfigEntry
+
+    def __init__(
+        self, hass: HomeAssistant, entry: TplinkBleConfigEntry, connection: DeviceConnection
+    ) -> None:
+        """Poll at the interval chosen in the options."""
+        seconds = entry.options.get(CONF_SCAN_INTERVAL)
+        super().__init__(
+            hass,
+            _LOGGER,
+            config_entry=entry,
+            name=f"{DOMAIN} {entry.title}",
+            update_interval=timedelta(seconds=seconds) if seconds else DEFAULT_SCAN_INTERVAL,
+        )
+        self.connection = connection
+
+    async def _async_update_data(self) -> dict[str, Any]:
+        try:
+            return await self.connection.run(_device_info)
+        except AuthenticationError as ex:
+            raise ConfigEntryAuthFailed(str(ex)) from ex
+        except (KasaException, BleakError, TimeoutError) as ex:
+            if self.needs_account():
+                # Bound to an account since it was added: the device stops
+                # answering the setup login instead of rejecting it.
+                msg = "The device is now bound to a TP-Link account"
+                raise ConfigEntryAuthFailed(msg) from ex
+            # Single failures are normal over Bluetooth; try again soon rather
+            # than leaving the device unavailable for a whole interval.
+            raise UpdateFailed(str(ex), retry_after=_RETRY_AFTER) from ex
+
+    def needs_account(self) -> bool:
+        """Return whether the device advertises an account it has no login for."""
+        if self.config_entry.data.get(CONF_AUTH_HASH):
+            return False
+        info = async_last_service_info(
+            self.hass, self.config_entry.data[CONF_ADDRESS], connectable=True
+        )
+        if info is None or SERVICE_UUID not in info.service_data:
+            return False
+        return BleAdvertisement.from_service_data(info.service_data[SERVICE_UUID]).is_bound
+
+    async def async_set_device_info(self, params: dict[str, Any]) -> None:
+        """Change the device and show the change right away.
+
+        A refresh would mean another round trip of seconds, so the new values
+        are merged into the last reply; the next poll reads the device again.
+        """
+        await self.connection.run(lambda session: session.query("set_device_info", params))
+        if self.data is not None:
+            self.async_set_updated_data({**self.data, **params})
+
+
+async def _device_info(session: BleSetupSession) -> dict[str, Any]:
+    return await session.get_device_info()

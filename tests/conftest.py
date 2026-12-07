@@ -1,0 +1,161 @@
+"""Fixtures for TP-Link Bluetooth tests."""
+
+from __future__ import annotations
+
+from typing import TYPE_CHECKING, Any
+from unittest.mock import patch
+
+import pytest
+from bleak.backends.device import BLEDevice
+from bleak.backends.scanner import AdvertisementData
+from bluetooth_data_tools import monotonic_time_coarse
+from homeassistant.components.bluetooth import (
+    BluetoothServiceInfoBleak,
+    async_get_advertisement_callback,
+)
+from homeassistant.setup import async_setup_component
+
+from custom_components.tplink_ble.kasa_ble import SERVICE_UUID
+
+if TYPE_CHECKING:
+    from collections.abc import Awaitable, Callable, Generator
+
+    from homeassistant.core import HomeAssistant
+
+ADDRESS = "02:00:00:00:10:45"
+WIFI_MAC = "02:00:00:00:10:43"
+NAME = "L430C_1043"
+#: Advertisements: on Wi-Fi and unbound, bound to an account, waiting for Wi-Fi.
+UNBOUND = bytes.fromhex("010102000123456789abcdef010180")
+BOUND = bytes.fromhex("010202000123456789abcdef010180")
+NEEDS_WIFI = bytes.fromhex("010902000123456789abcdef010180")
+TPAP = bytes.fromhex("040902000123456789abcdef010180")
+
+BULB_INFO: dict[str, Any] = {
+    "model": "L430C",
+    "nickname": "Desk Lamp",
+    "fw_ver": "1.0.9 Build 250718 Rel.165940",
+    "hw_ver": "1.0",
+    "device_on": True,
+    "brightness": 40,
+    "color_temp": 2700,
+    "hue": 0,
+    "saturation": 100,
+}
+
+
+@pytest.fixture(autouse=True)
+def auto_enable_custom_integrations(enable_custom_integrations: None) -> None:
+    """Load the integration from custom_components."""
+
+
+@pytest.fixture(autouse=True)
+async def bluetooth(
+    hass: HomeAssistant,
+    mock_bluetooth: None,  # noqa: ARG001 - requested for its patches
+) -> None:
+    """Set up Bluetooth with the scanner and adapters mocked out."""
+    assert await async_setup_component(hass, "bluetooth", {})
+    await hass.async_block_till_done()
+
+
+def make_service_info(
+    data: bytes, address: str = ADDRESS, name: str = NAME, rssi: int = -60
+) -> BluetoothServiceInfoBleak:
+    """Build a connectable advertisement as Home Assistant's scanner would."""
+    service_data = {SERVICE_UUID: data}
+    return BluetoothServiceInfoBleak(
+        name=name,
+        address=address,
+        rssi=rssi,
+        manufacturer_data={},
+        service_data=service_data,
+        service_uuids=[],
+        source="local",
+        device=BLEDevice(address, name, None),
+        advertisement=AdvertisementData(
+            local_name=name,
+            manufacturer_data={},
+            service_data=service_data,
+            service_uuids=[],
+            tx_power=None,
+            rssi=rssi,
+            platform_data=(),
+        ),
+        connectable=True,
+        time=monotonic_time_coarse(),
+        tx_power=None,
+    )
+
+
+def inject(hass: HomeAssistant, info: BluetoothServiceInfoBleak) -> None:
+    """Feed an advertisement into Home Assistant's Bluetooth manager."""
+    async_get_advertisement_callback(hass)(info)
+
+
+class FakeSession:
+    """Stands in for a logged-in kasa_ble session."""
+
+    def __init__(self, info: dict[str, Any]) -> None:
+        """Answer with *info*."""
+        self.info = dict(info)
+        self.queries: list[tuple[str, Any]] = []
+        self.rebooted: list[int] = []
+        self.error: Exception | None = None
+
+    async def get_device_info(self) -> dict[str, Any]:
+        """Return the device info."""
+        if self.error is not None:
+            raise self.error
+        return dict(self.info)
+
+    async def query(self, method: str, params: Any = None) -> dict[str, Any]:
+        """Record a request and apply set_device_info."""
+        if self.error is not None:
+            raise self.error
+        self.queries.append((method, params))
+        if method == "set_device_info":
+            self.info.update(params)
+        return {}
+
+    async def reboot(self, delay: int = 1) -> None:
+        """Record a restart."""
+        self.rebooted.append(delay)
+
+
+class FakeConnection:
+    """Replaces DeviceConnection; records how it was built."""
+
+    instances: list[FakeConnection] = []  # noqa: RUF012 - shared test registry
+    session: FakeSession
+
+    def __init__(
+        self, hass: HomeAssistant, address: str, auth_hash: bytes | None, *, persistent: bool
+    ) -> None:
+        """Record the arguments."""
+        del hass
+        self.address = address
+        self.auth_hash = auth_hash
+        self.persistent = persistent
+        self.closed = False
+        FakeConnection.instances.append(self)
+
+    async def run(self, work: Callable[[FakeSession], Awaitable[Any]]) -> Any:
+        """Run *work* on the shared fake session."""
+        return await work(FakeConnection.session)
+
+    async def close(self) -> None:
+        """Record closing."""
+        self.closed = True
+
+
+@pytest.fixture
+def device() -> Generator[FakeSession]:
+    """Patch the Bluetooth connection with a fake bulb."""
+    FakeConnection.instances = []
+    FakeConnection.session = FakeSession(BULB_INFO)
+    with (
+        patch("custom_components.tplink_ble.DeviceConnection", FakeConnection),
+        patch("custom_components.tplink_ble.config_flow.DeviceConnection", FakeConnection),
+    ):
+        yield FakeConnection.session

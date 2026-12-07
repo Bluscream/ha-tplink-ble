@@ -1,0 +1,72 @@
+{
+  "config": {
+    "flow_title": "{name}",
+    "step": {
+      "user": {
+        "description": "Pick a TP-Link device in Bluetooth range. Devices still waiting for Wi-Fi setup are set up with TP-Link Toolkit first.",
+        "data": {
+          "address": "Device"
+        }
+      },
+      "bluetooth_confirm": {
+        "description": "Add {name} to control it over Bluetooth? It becomes a separate device from the one in the TP-Link integration."
+      },
+      "account": {
+        "description": "{name} is set up with a TP-Link account. Enter that account to log in to it over Bluetooth.",
+        "data": {
+          "username": "Email",
+          "password": "Password"
+        }
+      }
+    },
+    "error": {
+      "invalid_auth": "The device did not accept this account. Use the account it was set up with in the Tapo app.",
+      "not_reachable": "No Bluetooth adapter or proxy can reach the device right now.",
+      "cannot_connect": "Could not log in to the device over Bluetooth. Move a Bluetooth adapter or proxy closer and try again."
+    },
+    "abort": {
+      "reauth_successful": "The login was updated.",
+      "already_configured": "This device is already added.",
+      "already_in_progress": "This device is already being added.",
+      "no_devices_found": "No TP-Link devices were found in Bluetooth range.",
+      "needs_wifi_setup": "This device is still waiting for Wi-Fi setup. Set it up with TP-Link Toolkit first.",
+      "not_supported": "This device uses a Bluetooth protocol that is not supported yet.",
+      "not_reachable": "No Bluetooth adapter or proxy can reach the device right now.",
+      "cannot_connect": "Could not log in to the device over Bluetooth. Move a Bluetooth adapter or proxy closer and try again.",
+      "invalid_auth": "The device did not accept the login."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "data": {
+          "connection_mode": "Connection",
+          "scan_interval": "Update interval"
+        },
+        "data_description": {
+          "connection_mode": "Staying connected makes commands instant, but holds one of the few connections of a Bluetooth proxy, keeps the Tapo app from connecting, and keeps the proxy busy reading the device several times a second.",
+          "scan_interval": "How often the state is read. Each read takes several seconds when not staying connected."
+        }
+      }
+    }
+  },
+  "selector": {
+    "connection_mode": {
+      "options": {
+        "on_demand": "Connect when needed",
+        "persistent": "Stay connected"
+      }
+    }
+  },
+  "entity": {
+    "button": {
+      "restart": { "name": "Restart" }
+    },
+    "sensor": {
+      "rssi": { "name": "Bluetooth signal" }
+    }
+  },
+  "exceptions": {
+    "device_error": { "message": "The device did not respond over Bluetooth: {error}" }
+  }
+}
