@@ -2,7 +2,11 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+import base64
+import binascii
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from typing import TYPE_CHECKING, Any, Final
 
 from homeassistant.components.bluetooth import (
     BluetoothCallbackMatcher,
@@ -15,18 +19,23 @@ from homeassistant.components.bluetooth import (
 from homeassistant.components.sensor import (
     SensorDeviceClass,
     SensorEntity,
+    SensorEntityDescription,
     SensorStateClass,
 )
 from homeassistant.const import CONF_ADDRESS, SIGNAL_STRENGTH_DECIBELS_MILLIWATT, EntityCategory
 from homeassistant.core import callback
 
+from .coordinator import TIME
 from .entity import TplinkBleEntity
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from homeassistant.core import HomeAssistant
     from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
+    from homeassistant.helpers.typing import StateType
 
-    from .coordinator import TplinkBleConfigEntry
+    from .coordinator import TplinkBleConfigEntry, TplinkBleCoordinator
 
 
 async def async_setup_entry(
@@ -34,8 +43,94 @@ async def async_setup_entry(
     entry: TplinkBleConfigEntry,
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
-    """Add the signal strength sensor."""
-    async_add_entities([TplinkBleRssiSensor(entry.runtime_data, "rssi")])
+    """Add the signal sensors and the values the device reports."""
+    coordinator = entry.runtime_data
+    entities: list[SensorEntity] = [TplinkBleRssiSensor(coordinator, "rssi")]
+    entities.extend(
+        InfoSensor(coordinator, description)
+        for description in INFO_SENSORS
+        if description.key in coordinator.data
+    )
+    if TIME in coordinator.extras:
+        entities.append(DeviceTimeSensor(coordinator, "device_time"))
+    async_add_entities(entities)
+
+
+def _ssid(value: Any) -> str | None:  # noqa: ANN401 - raw device value
+    """Decode the Base64 network name the device reports."""
+    if not isinstance(value, str):
+        return None
+    try:
+        return base64.b64decode(value, validate=True).decode()
+    except binascii.Error, ValueError:
+        return value
+
+
+@dataclass(frozen=True, kw_only=True)
+class InfoSensorDescription(SensorEntityDescription):
+    """A value from the device info, with an optional conversion."""
+
+    convert: Callable[[Any], StateType] = lambda value: value
+
+
+INFO_SENSORS: Final = (
+    InfoSensorDescription(
+        key="signal_level",
+        translation_key="signal_level",
+        state_class=SensorStateClass.MEASUREMENT,
+        entity_category=EntityCategory.DIAGNOSTIC,
+    ),
+    InfoSensorDescription(
+        key="rssi",
+        translation_key="wifi_rssi",
+        device_class=SensorDeviceClass.SIGNAL_STRENGTH,
+        state_class=SensorStateClass.MEASUREMENT,
+        native_unit_of_measurement=SIGNAL_STRENGTH_DECIBELS_MILLIWATT,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
+    ),
+    InfoSensorDescription(
+        key="ssid",
+        translation_key="ssid",
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
+        convert=_ssid,
+    ),
+)
+
+
+class InfoSensor(TplinkBleEntity, SensorEntity):
+    """A value from the device info: about the device's Wi-Fi link."""
+
+    entity_description: InfoSensorDescription
+
+    def __init__(
+        self, coordinator: TplinkBleCoordinator, description: InfoSensorDescription
+    ) -> None:
+        """Create the sensor for *description*."""
+        super().__init__(coordinator, description.translation_key or description.key)
+        self.entity_description = description
+
+    @property
+    def native_value(self) -> StateType:
+        """Return the converted value."""
+        return self.entity_description.convert(self.info.get(self.entity_description.key))
+
+
+class DeviceTimeSensor(TplinkBleEntity, SensorEntity):
+    """The device's clock, as of the last poll. Disabled by default."""
+
+    _attr_device_class = SensorDeviceClass.TIMESTAMP
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _attr_entity_registry_enabled_default = False
+
+    @property
+    def native_value(self) -> datetime | None:
+        """Return the device's time."""
+        timestamp = self.coordinator.extras.get(TIME, {}).get("timestamp")
+        if not isinstance(timestamp, int):
+            return None
+        return datetime.fromtimestamp(timestamp, UTC)
 
 
 class TplinkBleRssiSensor(TplinkBleEntity, SensorEntity):

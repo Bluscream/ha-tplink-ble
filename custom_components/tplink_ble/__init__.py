@@ -19,7 +19,15 @@ from .credentials import decode_secret
 if TYPE_CHECKING:
     from homeassistant.core import Event, HomeAssistant
 
-PLATFORMS: Final = [Platform.BUTTON, Platform.LIGHT, Platform.SENSOR]
+PLATFORMS: Final = [
+    Platform.BINARY_SENSOR,
+    Platform.BUTTON,
+    Platform.LIGHT,
+    Platform.NUMBER,
+    Platform.SELECT,
+    Platform.SENSOR,
+    Platform.SWITCH,
+]
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: TplinkBleConfigEntry) -> bool:

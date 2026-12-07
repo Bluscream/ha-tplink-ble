@@ -59,11 +59,37 @@
     }
   },
   "entity": {
+    "binary_sensor": {
+      "overheated": { "name": "Overheated" },
+      "cloud_connection": { "name": "Cloud connection" }
+    },
     "button": {
-      "restart": { "name": "Restart" }
+      "restart": { "name": "Restart" },
+      "factory_reset": { "name": "Factory reset" }
+    },
+    "number": {
+      "smooth_on": { "name": "Smooth on" },
+      "smooth_off": { "name": "Smooth off" }
+    },
+    "select": {
+      "light_preset": { "name": "Light preset" },
+      "power_on_state": {
+        "name": "Power-on state",
+        "state": {
+          "last_states": "Last state",
+          "custom": "Current state"
+        }
+      }
     },
     "sensor": {
-      "rssi": { "name": "Bluetooth signal" }
+      "rssi": { "name": "Bluetooth signal" },
+      "signal_level": { "name": "Signal level" },
+      "wifi_rssi": { "name": "Signal strength" },
+      "ssid": { "name": "SSID" },
+      "device_time": { "name": "Device time" }
+    },
+    "switch": {
+      "auto_update_enabled": { "name": "Auto-update enabled" }
     }
   },
   "exceptions": {

@@ -39,11 +39,24 @@ decide when to use which; see [Falling back to Bluetooth](#falling-back-to-bluet
 
 ## Entities
 
+The same entities as the TP-Link integration, read and changed over Bluetooth, plus the
+Bluetooth signal:
+
 | Entity | What it does |
 | :--- | :--- |
 | Light | On/off, brightness, color temperature and color, as the bulb supports them. |
-| **Restart** button | Under Diagnostic. Stays usable when the device does not answer polls. |
+| **Light preset** select | Shows one of the presets stored on the bulb. |
+| **Power-on state** select | *Last state*, or *Current state*: always start with the brightness and color the light has right now. |
+| **Smooth on** / **Smooth off** numbers | Fade duration in seconds; 0 turns the fade off. |
+| **Auto-update enabled** switch | Whether the device installs firmware updates on its own. |
+| **Restart** button | Stays usable when the device does not answer polls. |
+| **Factory reset** button | Erases the device. Disabled by default; enable it on the device page when you need it. Afterwards set the device up again with TP-Link Toolkit. |
+| **Overheated**, **Cloud connection** | Diagnostics. |
+| **Signal level**, **Signal strength**, **SSID** | The device's **Wi-Fi** link, readable while Wi-Fi is down. Signal strength and SSID are disabled by default. |
+| **Device time** | The device's clock. Disabled by default. |
 | **Bluetooth signal** sensor | Signal strength of the device's advertisements. Disabled by default. |
+
+Entities appear only for what the device reports. Each poll reads all of them in one connection.
 
 ## Setup
 

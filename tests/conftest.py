@@ -14,6 +14,7 @@ from homeassistant.components.bluetooth import (
     async_get_advertisement_callback,
 )
 from homeassistant.setup import async_setup_component
+from kasa.exceptions import DeviceError
 
 from custom_components.tplink_ble.kasa_ble import SERVICE_UUID
 
@@ -41,6 +42,28 @@ BULB_INFO: dict[str, Any] = {
     "color_temp": 2700,
     "hue": 0,
     "saturation": 100,
+    "overheated": False,
+    "signal_level": 2,
+    "rssi": -61,
+    "ssid": "SG9tZQ==",
+    "default_states": {"type": "last_states", "state": {}},
+}
+
+#: Replies to the extra reads, as an L430C gives them.
+BULB_EXTRAS: dict[str, dict[str, Any]] = {
+    "get_on_off_gradually_info": {
+        "on_state": {"duration": 1, "enable": True, "max_duration": 60},
+        "off_state": {"duration": 3, "enable": False, "max_duration": 60},
+    },
+    "get_preset_rules": {
+        "states": [
+            {"brightness": 50, "hue": 0, "saturation": 100, "color_temp": 2700},
+            {"brightness": 100, "hue": 240, "saturation": 100, "color_temp": 0},
+        ]
+    },
+    "get_auto_update_info": {"enable": True, "time": 180, "random_range": 120},
+    "get_connect_cloud_state": {"status": 0},
+    "get_device_time": {"time_diff": 0, "timestamp": 1796643111, "region": ""},
 }
 
 
@@ -99,6 +122,7 @@ class FakeSession:
     def __init__(self, info: dict[str, Any]) -> None:
         """Answer with *info*."""
         self.info = dict(info)
+        self.extras = {method: dict(reply) for method, reply in BULB_EXTRAS.items()}
         self.queries: list[tuple[str, Any]] = []
         self.rebooted: list[int] = []
         self.error: Exception | None = None
@@ -110,12 +134,19 @@ class FakeSession:
         return dict(self.info)
 
     async def query(self, method: str, params: Any = None) -> dict[str, Any]:
-        """Record a request and apply set_device_info."""
+        """Record a request, answer reads and apply writes."""
         if self.error is not None:
             raise self.error
+        if method in self.extras:
+            return dict(self.extras[method])
+        if method.startswith("get_"):
+            msg = f"{method} failed with error code -40210"
+            raise DeviceError(msg)
         self.queries.append((method, params))
         if method == "set_device_info":
             self.info.update(params)
+        elif (getter := "get_" + method.removeprefix("set_")) in self.extras:
+            self.extras[getter] = {**self.extras[getter], **params}
         return {}
 
     async def reboot(self, delay: int = 1) -> None:

@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import logging
 from typing import TYPE_CHECKING
 
+from bleak.exc import BleakError
 from homeassistant.components.button import ButtonEntity
 from homeassistant.components.button.const import ButtonDeviceClass
 from homeassistant.const import EntityCategory
+from kasa.exceptions import KasaException
 
 from .const import REBOOT_DELAY
 from .entity import TplinkBleEntity
@@ -18,18 +21,34 @@ if TYPE_CHECKING:
     from .coordinator import TplinkBleConfigEntry
     from .kasa_ble import BleSetupSession
 
+_LOGGER = logging.getLogger(__name__)
+
 
 async def async_setup_entry(
     hass: HomeAssistant,  # noqa: ARG001 - HA signature
     entry: TplinkBleConfigEntry,
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
-    """Add the restart button."""
-    async_add_entities([TplinkBleRestartButton(entry.runtime_data, "restart")])
+    """Add the restart and factory reset buttons."""
+    coordinator = entry.runtime_data
+    async_add_entities(
+        [
+            TplinkBleRestartButton(coordinator, "restart"),
+            TplinkBleFactoryResetButton(coordinator, "factory_reset"),
+        ]
+    )
 
 
 async def _reboot(session: BleSetupSession) -> None:
     await session.reboot(REBOOT_DELAY)
+
+
+async def _factory_reset(session: BleSetupSession) -> None:
+    try:
+        await session.query("device_reset")
+    except (KasaException, BleakError, TimeoutError) as ex:
+        # The device erases itself and drops the link, often before answering.
+        _LOGGER.debug("No answer to device_reset, assuming it worked: %s", ex)
 
 
 class TplinkBleRestartButton(TplinkBleEntity, ButtonEntity):
@@ -46,3 +65,18 @@ class TplinkBleRestartButton(TplinkBleEntity, ButtonEntity):
     async def async_press(self) -> None:
         """Restart the device; it drops the connection while it does."""
         await self._async_command(self.coordinator.connection.run(_reboot))
+
+
+class TplinkBleFactoryResetButton(TplinkBleEntity, ButtonEntity):
+    """Erase the device. Disabled by default.
+
+    Afterwards the device waits for Wi-Fi setup and this entry no longer
+    reaches it; set it up again with TP-Link Toolkit.
+    """
+
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _attr_entity_registry_enabled_default = False
+
+    async def async_press(self) -> None:
+        """Erase the device."""
+        await self._async_command(self.coordinator.connection.run(_factory_reset))

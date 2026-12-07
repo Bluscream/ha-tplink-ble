@@ -4,14 +4,14 @@ from __future__ import annotations
 
 import logging
 from datetime import timedelta
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Final
 
 from bleak.exc import BleakError
 from homeassistant.components.bluetooth import async_last_service_info
 from homeassistant.const import CONF_ADDRESS
 from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
-from kasa.exceptions import AuthenticationError, KasaException
+from kasa.exceptions import AuthenticationError, DeviceError, KasaException
 
 from .const import CONF_AUTH_HASH, CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL, DOMAIN
 from .kasa_ble import SERVICE_UUID, BleAdvertisement
@@ -28,11 +28,23 @@ _LOGGER = logging.getLogger(__name__)
 #: Seconds until the next attempt after a failed poll.
 _RETRY_AFTER = 30.0
 
+GRADUALLY: Final = "get_on_off_gradually_info"
+PRESETS: Final = "get_preset_rules"
+AUTO_UPDATE: Final = "get_auto_update_info"
+CLOUD: Final = "get_connect_cloud_state"
+TIME: Final = "get_device_time"
+#: Read in the same session as the device info; each adds well under a second.
+EXTRA_METHODS: Final = (GRADUALLY, PRESETS, AUTO_UPDATE, CLOUD, TIME)
+
 type TplinkBleConfigEntry = ConfigEntry[TplinkBleCoordinator]
 
 
 class TplinkBleCoordinator(DataUpdateCoordinator[dict[str, Any]]):
-    """Holds the device's last ``get_device_info`` reply."""
+    """Holds the device's last ``get_device_info`` reply.
+
+    The replies to :data:`EXTRA_METHODS` are kept in :attr:`extras`, keyed by
+    method; a method the device does not support is left out.
+    """
 
     config_entry: TplinkBleConfigEntry
 
@@ -49,10 +61,11 @@ class TplinkBleCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             update_interval=timedelta(seconds=seconds) if seconds else DEFAULT_SCAN_INTERVAL,
         )
         self.connection = connection
+        self.extras: dict[str, dict[str, Any]] = {}
 
     async def _async_update_data(self) -> dict[str, Any]:
         try:
-            return await self.connection.run(_device_info)
+            info, self.extras = await self.connection.run(_poll)
         except AuthenticationError as ex:
             raise ConfigEntryAuthFailed(str(ex)) from ex
         except (KasaException, BleakError, TimeoutError) as ex:
@@ -64,6 +77,7 @@ class TplinkBleCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # Single failures are normal over Bluetooth; try again soon rather
             # than leaving the device unavailable for a whole interval.
             raise UpdateFailed(str(ex), retry_after=_RETRY_AFTER) from ex
+        return info
 
     def needs_account(self) -> bool:
         """Return whether the device advertises an account it has no login for."""
@@ -86,6 +100,35 @@ class TplinkBleCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if self.data is not None:
             self.async_set_updated_data({**self.data, **params})
 
+    async def async_set_extra(self, getter: str, params: dict[str, Any]) -> None:
+        """Send the setter matching *getter* and merge *params* into its last reply."""
+        setter = "set_" + getter.removeprefix("get_")
+        await self.connection.run(lambda session: session.query(setter, params))
+        current = self.extras.get(getter, {})
+        merged = {
+            key: {**current[key], **value}
+            if isinstance(value, dict) and isinstance(current.get(key), dict)
+            else value
+            for key, value in params.items()
+        }
+        self.extras = {**self.extras, getter: {**current, **merged}}
+        if self.data is not None:
+            self.async_set_updated_data(self.data)
 
-async def _device_info(session: BleSetupSession) -> dict[str, Any]:
-    return await session.get_device_info()
+    async def async_query(self, method: str, params: dict[str, Any] | None = None) -> None:
+        """Send a request whose reply does not matter."""
+        await self.connection.run(lambda session: session.query(method, params))
+
+
+async def _poll(session: BleSetupSession) -> tuple[dict[str, Any], dict[str, dict[str, Any]]]:
+    info = await session.get_device_info()
+    extras: dict[str, dict[str, Any]] = {}
+    for method in EXTRA_METHODS:
+        try:
+            extras[method] = await session.query(method)
+        except AuthenticationError:
+            raise
+        except DeviceError as ex:
+            # Not every device has every feature; connection errors still fail the poll.
+            _LOGGER.debug("%s is not answered: %s", method, ex)
+    return info, extras
