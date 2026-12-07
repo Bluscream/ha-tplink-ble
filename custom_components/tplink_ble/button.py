@@ -9,9 +9,10 @@ from bleak.exc import BleakError
 from homeassistant.components.button import ButtonEntity
 from homeassistant.components.button.const import ButtonDeviceClass
 from homeassistant.const import EntityCategory
+from homeassistant.exceptions import HomeAssistantError
 from kasa.exceptions import KasaException
 
-from .const import REBOOT_DELAY
+from .const import DOMAIN, REBOOT_DELAY
 from .entity import TplinkBleEntity
 
 if TYPE_CHECKING:
@@ -29,10 +30,11 @@ async def async_setup_entry(
     entry: TplinkBleConfigEntry,
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
-    """Add the restart and factory reset buttons."""
+    """Add the refresh, restart and factory reset buttons."""
     coordinator = entry.runtime_data
     async_add_entities(
         [
+            TplinkBleRefreshButton(coordinator, "refresh"),
             TplinkBleRestartButton(coordinator, "restart"),
             TplinkBleFactoryResetButton(coordinator, "factory_reset"),
         ]
@@ -65,6 +67,27 @@ class TplinkBleRestartButton(TplinkBleEntity, ButtonEntity):
     async def async_press(self) -> None:
         """Restart the device; it drops the connection while it does."""
         await self._async_command(self.coordinator.connection.run(_reboot))
+
+
+class TplinkBleRefreshButton(TplinkBleEntity, ButtonEntity):
+    """Read the device now, e.g. with polling turned off."""
+
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+
+    @property
+    def available(self) -> bool:
+        """Stay usable when the last read failed; reading again may work."""
+        return True
+
+    async def async_press(self) -> None:
+        """Read the device; a failure is reported on the button press."""
+        await self.coordinator.async_refresh()
+        if not self.coordinator.last_update_success:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="device_error",
+                translation_placeholders={"error": str(self.coordinator.last_exception)},
+            )
 
 
 class TplinkBleFactoryResetButton(TplinkBleEntity, ButtonEntity):

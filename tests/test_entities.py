@@ -231,6 +231,24 @@ async def test_poll_is_cached_and_removed_with_the_entry(
     assert key not in hass_storage
 
 
+async def test_refresh_button(hass: HomeAssistant, device: FakeSession) -> None:
+    """The refresh button reads the device now and reports a failed read."""
+    await _setup(hass)
+    entity_id = "button.desk_lamp_refresh"
+    reads = device.reads
+    device.info["device_on"] = False
+    await hass.services.async_call("button", "press", {ATTR_ENTITY_ID: entity_id}, blocking=True)
+    assert device.reads == reads + 1
+    assert hass.states.get(LIGHT).state == STATE_OFF
+    device.error = KasaException("out of range")
+    with pytest.raises(HomeAssistantError, match="out of range"):
+        await hass.services.async_call(
+            "button", "press", {ATTR_ENTITY_ID: entity_id}, blocking=True
+        )
+    # Still usable, so it can be pressed again.
+    assert hass.states.get(entity_id).state != STATE_UNAVAILABLE
+
+
 def _no_polling_entry(hass: HomeAssistant) -> MockConfigEntry:
     entry = MockConfigEntry(
         domain=DOMAIN,

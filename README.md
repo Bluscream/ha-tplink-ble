@@ -49,6 +49,7 @@ Bluetooth signal:
 | **Power-on state** select | *Last state*, or *Current state*: always start with the brightness and color the light has right now. |
 | **Smooth on** / **Smooth off** numbers | Fade duration in seconds; 0 turns the fade off. |
 | **Auto-update enabled** switch | Whether the device installs firmware updates on its own. |
+| **Refresh** button | Reads the device now, e.g. with polling turned off. Stays usable when the last read failed. |
 | **Restart** button | Stays usable when the device does not answer polls. |
 | **Factory reset** button | Erases the device. Disabled by default; enable it on the device page when you need it. Afterwards set the device up again with TP-Link Toolkit. |
 | **Overheated**, **Cloud connection** | Diagnostics. |
@@ -83,7 +84,7 @@ Polling can be turned off per device with Home Assistant's own switch: the devic
 commands: each command reads the state back in the same connection (well under a second
 extra), and after a restart the last known state is shown without connecting. Changes made
 elsewhere (the Tapo app, the TP-Link integration, a wall switch) show up with the next
-command, or with **Update entity**.
+command, or when you press the device's **Refresh** button.
 
 A device serves one Bluetooth connection at a time. In *Connect when needed* mode the connection is
 closed 30 seconds after the last request, and logins to one device are at least 5 seconds apart:

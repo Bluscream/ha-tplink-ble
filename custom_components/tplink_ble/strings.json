@@ -64,6 +64,7 @@
       "cloud_connection": { "name": "Cloud connection" }
     },
     "button": {
+      "refresh": { "name": "Refresh" },
       "restart": { "name": "Restart" },
       "factory_reset": { "name": "Factory reset" }
     },
